@@ -213,9 +213,13 @@ export function update(state, currentTime, _camera, _controls) {
   centerGroup.rotation.x = time * C.CENTER_ROTATE_SPEED;
   centerGroup.rotation.y = time * C.CENTER_ROTATE_SPEED * 0.7;
 
-  // Slowly orbit outer arc ring groups
+  // Orbit outer arc ring groups — spin in-plane + precess around structure
   for (let i = 0; i < outerArcGroups.length; i++) {
-    outerArcGroups[i].rotation.z = time * (C.OUTER_ARC_ORBIT_SPEEDS[i] ?? 0.03);
+    const speed = C.OUTER_ARC_ORBIT_SPEEDS[i] ?? 0.03;
+    const tilt = C.OUTER_ARC_TILTS[i] ?? { x: 0, y: 0 };
+    outerArcGroups[i].rotation.z = time * speed;
+    outerArcGroups[i].rotation.x = tilt.x + Math.sin(time * speed * 0.7) * 0.3;
+    outerArcGroups[i].rotation.y = tilt.y + Math.cos(time * speed * 0.5) * 0.3;
   }
 
   // Slowly counter-rotate decorative rings
