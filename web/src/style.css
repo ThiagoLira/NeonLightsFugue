@@ -1,0 +1,106 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { overflow: hidden; background: #000; }
+
+#canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+#ui-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  pointer-events: none;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: #e0e0e0;
+}
+
+#title {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+}
+#title h1 { font-size: 1.4rem; font-weight: 300; letter-spacing: 0.02em; }
+#title p { font-size: 0.85rem; opacity: 0.7; margin-top: 4px; }
+
+#controls {
+  position: absolute;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+#viz-select {
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.3);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23fff'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 28px;
+}
+#viz-select:hover { background-color: rgba(255,255,255,0.2); }
+#viz-select option { background: #1a1a2e; color: #e0e0e0; }
+
+#play-btn {
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.3);
+  color: #fff;
+  padding: 10px 24px;
+  border-radius: 6px;
+  font-size: 1rem;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.2s;
+}
+#play-btn:hover:not(:disabled) { background: rgba(255,255,255,0.2); }
+#play-btn:disabled { opacity: 0.4; cursor: default; }
+
+#time-display {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+#legend {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-label {
+  font-size: 0.75rem;
+  padding: 3px 10px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.voice-label.soprano { background: rgba(212, 160, 48, 0.3); color: #ffd060; }
+.voice-label.alto { background: rgba(32, 160, 160, 0.3); color: #50ffe0; }
+.voice-label.bass { background: rgba(112, 48, 160, 0.3); color: #b060ff; }
+
+#loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1.1rem;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+#loading.visible { opacity: 1; }
