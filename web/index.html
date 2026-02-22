@@ -17,10 +17,38 @@
       <select id="viz-select">
         <option value="lanes">Lanes</option>
         <option value="polygon" selected>Polygon</option>
-        <option value="deep">Deep Sea</option>
       </select>
       <button id="play-btn" disabled>&#9654; Play</button>
       <span id="time-display">0:00</span>
+      <button id="dev-toggle">&#9632; For Music Theory Nerds</button>
+    </div>
+    <div id="dev-panel">
+      <div class="dev-col" id="dev-harmony"><div class="dev-col-title">Harmony</div></div>
+      <div class="dev-col" id="dev-melody"><div class="dev-col-title">Melody</div></div>
+      <div class="dev-col dev-info-col" id="dev-info">
+        <div class="dev-col-title">What You're Seeing</div>
+        <div class="dev-info-section">
+          <div class="dev-info-heading">Torus Rings</div>
+          <div class="dev-info-text">Pitch class per voice — lights up when a note of that pitch sounds</div>
+        </div>
+        <div class="dev-info-section">
+          <div class="dev-info-heading">Kepler Solids (center)</div>
+          <div class="dev-info-text">Harmonic intervals between simultaneous notes</div>
+          <div class="dev-info-map">
+            <span>Octahedron &rarr; Unison</span>
+            <span>Icosahedron &rarr; m2</span>
+            <span>Dodecahedron &rarr; M2</span>
+            <span>Tetrahedron &rarr; m3</span>
+            <span>Cube &rarr; M3</span>
+            <span>Edge echoes &rarr; P4 &ndash; M6</span>
+            <span>Orbital spheres &rarr; m7, M7</span>
+          </div>
+        </div>
+        <div class="dev-info-section">
+          <div class="dev-info-heading">Saturn Rings (outer)</div>
+          <div class="dev-info-text">Melodic interval from previous note, one ring per voice</div>
+        </div>
+      </div>
     </div>
     <div id="legend">
       <span class="voice-label soprano">Soprano</span>

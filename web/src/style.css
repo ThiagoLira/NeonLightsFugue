@@ -90,9 +90,127 @@ body { overflow: hidden; background: #000; }
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-.voice-label.soprano { background: rgba(212, 160, 48, 0.3); color: #ffd060; }
-.voice-label.alto { background: rgba(32, 160, 160, 0.3); color: #50ffe0; }
-.voice-label.bass { background: rgba(112, 48, 160, 0.3); color: #b060ff; }
+.voice-label.soprano { background: rgba(255, 16, 128, 0.25); color: #ff1080; }
+.voice-label.alto { background: rgba(255, 221, 34, 0.25); color: #ffdd22; }
+.voice-label.bass { background: rgba(34, 221, 255, 0.25); color: #22ddff; }
+
+/* --- Dev Toggle Button --- */
+#dev-toggle {
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.3);
+  color: #fff;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.2s;
+}
+#dev-toggle:hover { background: rgba(255,255,255,0.2); }
+
+/* --- Dev Panel (elevator panel overlay) --- */
+#dev-panel {
+  position: absolute;
+  right: 20px;
+  top: 50%;
+  transform: translateY(-50%) translateX(calc(100% + 40px));
+  display: flex;
+  gap: 20px;
+  padding: 16px 18px;
+  background: rgba(10,10,20,0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 12px;
+  pointer-events: auto;
+  transition: transform 0.3s ease;
+}
+#dev-panel.visible {
+  transform: translateY(-50%) translateX(0);
+}
+
+.dev-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dev-col-title {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(255,255,255,0.35);
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+.dev-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dev-row-label {
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.6rem;
+  color: rgba(255,255,255,0.4);
+  width: 48px;
+  text-align: right;
+}
+
+.dev-light {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.15);
+  transition: background 0.1s, box-shadow 0.1s;
+}
+.dev-light.on.harmony {
+  background: #22ff44;
+  box-shadow: 0 0 6px #22ff44, 0 0 12px rgba(34,255,68,0.4);
+}
+.dev-light.on.soprano {
+  background: #ff1080;
+  box-shadow: 0 0 6px #ff1080, 0 0 12px rgba(255,16,128,0.4);
+}
+.dev-light.on.alto {
+  background: #ffdd22;
+  box-shadow: 0 0 6px #ffdd22, 0 0 12px rgba(255,221,34,0.4);
+}
+.dev-light.on.bass {
+  background: #22ddff;
+  box-shadow: 0 0 6px #22ddff, 0 0 12px rgba(34,221,255,0.4);
+}
+
+/* --- Dev info column (structure guide) --- */
+.dev-info-col {
+  max-width: 180px;
+  border-left: 1px solid rgba(255,255,255,0.08);
+  padding-left: 16px;
+}
+.dev-info-section {
+  margin-bottom: 10px;
+}
+.dev-info-heading {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: rgba(255,255,255,0.6);
+  margin-bottom: 2px;
+}
+.dev-info-text {
+  font-size: 0.55rem;
+  color: rgba(255,255,255,0.35);
+  line-height: 1.4;
+  margin-bottom: 4px;
+}
+.dev-info-map {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dev-info-map span {
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.5rem;
+  color: rgba(255,255,255,0.3);
+}
 
 #loading {
   position: absolute;

@@ -102,25 +102,98 @@ export function create(scene, midiData, extras) {
     spokes.push(line);
   }
 
-  // --- Nested center wireframe shapes ---
-  const outerGeo = new THREE.IcosahedronGeometry(C.CENTER_OUTER_RADIUS, 1);
-  const outerMat = new THREE.MeshBasicMaterial({
-    wireframe: true,
-    color: C.CENTER_COLOR_OUTER,
-  });
-  const centerOuter = new THREE.Mesh(outerGeo, outerMat);
-  scene.add(centerOuter);
+  // --- Center: Kepler's nested Platonic solids (Mysterium Cosmographicum) ---
+  const centerGroup = new THREE.Group();
+  const keplerElements = [];
 
-  const innerGeo = new THREE.DodecahedronGeometry(C.CENTER_INNER_RADIUS, 0);
-  const innerMat = new THREE.MeshBasicMaterial({
-    wireframe: true,
-    color: C.CENTER_COLOR_INNER,
-  });
-  const centerInner = new THREE.Mesh(innerGeo, innerMat);
-  scene.add(centerInner);
+  for (const layer of C.KEPLER_SOLIDS) {
+    let geo;
+    switch (layer.type) {
+      case 'octahedron':   geo = new THREE.OctahedronGeometry(layer.radius, layer.detail ?? 0); break;
+      case 'icosahedron':  geo = new THREE.IcosahedronGeometry(layer.radius, layer.detail ?? 0); break;
+      case 'dodecahedron': geo = new THREE.DodecahedronGeometry(layer.radius, layer.detail ?? 0); break;
+      case 'tetrahedron':  geo = new THREE.TetrahedronGeometry(layer.radius, layer.detail ?? 0); break;
+      case 'cube': {
+        const s = layer.radius * 2 / Math.sqrt(3);
+        geo = new THREE.BoxGeometry(s, s, s);
+        break;
+      }
+      case 'sphere': geo = new THREE.SphereGeometry(layer.radius, 8, 6); break;
+    }
+
+    const dimColor = new THREE.Color(layer.color);
+    const brightColor = new THREE.Color(layer.edges ? C.KEPLER_BRIGHT_EDGE : C.KEPLER_BRIGHT);
+    let obj;
+
+    if (layer.edges) {
+      const edges = new THREE.EdgesGeometry(geo);
+      const mat = new THREE.LineBasicMaterial({ color: layer.color });
+      obj = new THREE.LineSegments(edges, mat);
+    } else {
+      const mat = new THREE.MeshBasicMaterial({ wireframe: true, color: layer.color });
+      obj = new THREE.Mesh(geo, mat);
+    }
+
+    obj.userData = { activeUntil: -Infinity };
+    centerGroup.add(obj);
+    keplerElements.push({ obj, dimColor, brightColor });
+  }
+
+  scene.add(centerGroup);
+
+  // --- Pre-compute melodic intervals (WeakMap keyed by note object) ---
+  const melodicIntervalMap = new WeakMap();
+  for (let vi = 0; vi < numVoices; vi++) {
+    const sorted = [...midiData.voices[vi].notes].sort((a, b) => a.time - b.time);
+    for (let i = 1; i < sorted.length; i++) {
+      const interval = Math.abs(sorted[i].midi - sorted[i - 1].midi) % 12;
+      melodicIntervalMap.set(sorted[i], interval);
+    }
+  }
+
+  // --- Outer arc rings (melodic intervals, 3 voices × 12 arcs) ---
+  // Each voice ring is grouped and tilted off-axis like Saturn rings
+  const outerArcs = []; // outerArcs[voice][interval]
+  const outerArcGroups = [];
+  const melodicArcDimColors = [];
+  const melodicArcBrightColors = [];
+
+  for (let vi = 0; vi < numVoices; vi++) {
+    const radius = C.OUTER_ARC_RADII[vi];
+    const voiceArcs = [];
+    const group = new THREE.Group();
+    melodicArcDimColors.push(new THREE.Color(C.MELODIC_ARC_COLORS[vi].dim));
+    melodicArcBrightColors.push(new THREE.Color(C.MELODIC_ARC_COLORS[vi].bright));
+
+    for (let d = 0; d < C.NUM_SIDES; d++) {
+      const geo = new THREE.TorusGeometry(
+        radius, C.OUTER_ARC_TUBE, C.OUTER_ARC_RADIAL_SEGS, C.OUTER_ARC_TUBULAR_SEGS, arcLength
+      );
+      const mat = new THREE.MeshBasicMaterial({
+        color: C.MELODIC_ARC_COLORS[vi].dim,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.z = Math.PI / 2 - (d / C.NUM_SIDES) * 2 * Math.PI - arcLength / 2;
+      group.add(mesh);
+      mesh.userData = { activeUntil: -Infinity };
+      voiceArcs.push(mesh);
+    }
+
+    const tilt = C.OUTER_ARC_TILTS[vi];
+    if (tilt) {
+      group.rotation.x = tilt.x;
+      group.rotation.y = tilt.y;
+    }
+    scene.add(group);
+    outerArcGroups.push(group);
+    outerArcs.push(voiceArcs);
+  }
 
   return {
-    segments, decoRings, spokes, centerOuter, centerInner,
+    segments, decoRings, spokes,
+    centerGroup, keplerElements,
+    outerArcs, outerArcGroups, melodicIntervalMap,
+    melodicArcDimColors, melodicArcBrightColors,
     voiceDimColors, voiceBrightColors, midiData,
     origBackground, origFog, origBloom, bloomPass,
   };
@@ -128,23 +201,30 @@ export function create(scene, midiData, extras) {
 
 export function update(state, currentTime, _camera, _controls) {
   const {
-    segments, decoRings, centerOuter, centerInner,
+    segments, decoRings, centerGroup,
+    keplerElements,
+    outerArcs, outerArcGroups, melodicIntervalMap,
+    melodicArcDimColors, melodicArcBrightColors,
     voiceDimColors, voiceBrightColors, midiData,
   } = state;
   const time = performance.now() * 0.001;
 
-  // Rotate center shapes in opposite directions
-  centerOuter.rotation.x = time * C.CENTER_ROTATE_SPEED;
-  centerOuter.rotation.y = time * C.CENTER_ROTATE_SPEED * 0.7;
-  centerInner.rotation.x = -time * C.CENTER_ROTATE_SPEED * 1.3;
-  centerInner.rotation.z = time * C.CENTER_ROTATE_SPEED * 0.5;
+  // Rotate Kepler solids group
+  centerGroup.rotation.x = time * C.CENTER_ROTATE_SPEED;
+  centerGroup.rotation.y = time * C.CENTER_ROTATE_SPEED * 0.7;
+
+  // Slowly orbit outer arc ring groups
+  for (let i = 0; i < outerArcGroups.length; i++) {
+    outerArcGroups[i].rotation.z = time * (C.OUTER_ARC_ORBIT_SPEEDS[i] ?? 0.03);
+  }
 
   // Slowly counter-rotate decorative rings
   for (let i = 0; i < decoRings.length; i++) {
     decoRings[i].rotation.z = time * 0.03 * (i % 2 === 0 ? 1 : -1);
   }
 
-  // Update ring segments per voice
+  // --- Update ring segments per voice (pitch-class glow) ---
+  const activeNotes = []; // collect for harmonic interval computation
   for (let vi = 0; vi < segments.length; vi++) {
     const voice = midiData.voices[vi];
     const dimC = voiceDimColors[vi];
@@ -154,6 +234,7 @@ export function update(state, currentTime, _camera, _controls) {
     for (const note of voice.notes) {
       if (currentTime >= note.time && currentTime <= note.endTime) {
         activeDegrees.add(midiToDegreeIndex(note.midi));
+        activeNotes.push(note);
       }
     }
 
@@ -175,6 +256,72 @@ export function update(state, currentTime, _camera, _controls) {
       }
     }
   }
+
+  // --- Harmonic intervals → Kepler solids ---
+  const harmonicIntervals = new Set();
+  for (let i = 0; i < activeNotes.length; i++) {
+    for (let j = i + 1; j < activeNotes.length; j++) {
+      const interval = Math.abs(activeNotes[i].midi - activeNotes[j].midi) % 12;
+      harmonicIntervals.add(interval);
+    }
+  }
+
+  for (let i = 0; i < keplerElements.length; i++) {
+    const { obj, dimColor, brightColor } = keplerElements[i];
+    if (harmonicIntervals.has(i)) {
+      obj.material.color.copy(brightColor);
+      obj.userData.activeUntil = currentTime;
+    } else {
+      const dt = currentTime - obj.userData.activeUntil;
+      if (dt >= 0 && dt < C.GLOW_FADE_DURATION) {
+        const t = 1 - dt / C.GLOW_FADE_DURATION;
+        tmpColor.copy(dimColor).lerp(brightColor, t);
+        obj.material.color.copy(tmpColor);
+      } else {
+        obj.material.color.copy(dimColor);
+      }
+    }
+  }
+
+  // --- Melodic intervals → outer arc rings ---
+  const activeMelodicIntervals = [];
+  for (let vi = 0; vi < outerArcs.length; vi++) {
+    const voice = midiData.voices[vi];
+    const dimC = melodicArcDimColors[vi];
+    const brightC = melodicArcBrightColors[vi];
+    const activeIntervals = new Set();
+
+    for (const note of voice.notes) {
+      if (currentTime >= note.time && currentTime <= note.endTime) {
+        if (melodicIntervalMap.has(note)) {
+          activeIntervals.add(melodicIntervalMap.get(note));
+        }
+      }
+    }
+
+    activeMelodicIntervals.push(activeIntervals);
+
+    for (let d = 0; d < C.NUM_SIDES; d++) {
+      const mesh = outerArcs[vi][d];
+      if (activeIntervals.has(d)) {
+        mesh.material.color.copy(brightC);
+        mesh.userData.activeUntil = currentTime;
+      } else {
+        const dt = currentTime - mesh.userData.activeUntil;
+        if (dt >= 0 && dt < C.GLOW_FADE_DURATION) {
+          const t = 1 - dt / C.GLOW_FADE_DURATION;
+          tmpColor.copy(dimC).lerp(brightC, t);
+          mesh.material.color.copy(tmpColor);
+        } else {
+          mesh.material.color.copy(dimC);
+        }
+      }
+    }
+  }
+
+  // Expose interval data for dev panel
+  state.activeHarmonicIntervals = harmonicIntervals;
+  state.activeMelodicIntervals = activeMelodicIntervals;
 }
 
 export function dispose(state, scene) {
@@ -195,12 +342,22 @@ export function dispose(state, scene) {
     line.geometry.dispose();
     line.material.dispose();
   }
-  scene.remove(state.centerOuter);
-  state.centerOuter.geometry.dispose();
-  state.centerOuter.material.dispose();
-  scene.remove(state.centerInner);
-  state.centerInner.geometry.dispose();
-  state.centerInner.material.dispose();
+
+  // Center group (Kepler nested Platonic solids)
+  scene.remove(state.centerGroup);
+  state.centerGroup.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) obj.material.dispose();
+  });
+
+  // Outer arc ring groups
+  for (const group of state.outerArcGroups) {
+    scene.remove(group);
+    group.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) obj.material.dispose();
+    });
+  }
 
   // Restore scene
   scene.background = state.origBackground;

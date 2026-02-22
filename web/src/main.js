@@ -7,9 +7,8 @@ import { createScene } from './scene.js';
 import { setupUI } from './ui.js';
 import * as lanes from './viz/lanes.js';
 import * as polygon from './viz/polygon.js';
-import * as deep from './viz/deep.js';
 
-const VISUALIZATIONS = { lanes, polygon, deep };
+const VISUALIZATIONS = { lanes, polygon };
 
 async function init() {
   let currentVizName = 'polygon';
@@ -71,6 +70,11 @@ async function init() {
     currentViz.update(vizState, currentTime, camera, controls);
     controls.update();
     ui.updateTime(currentTime);
+    if (currentVizName === 'polygon' && vizState) {
+      ui.updateDevPanel(vizState.activeHarmonicIntervals, vizState.activeMelodicIntervals);
+    } else {
+      ui.updateDevPanel(null, null);
+    }
     composer.render();
   }
 
