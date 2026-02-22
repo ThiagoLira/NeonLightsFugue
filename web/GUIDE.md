@@ -1,47 +1,48 @@
-# Bach Fugue 3D Visualizer — Implementation Guide
+# Implementation Guide — Neon Lights Fugue
 
 ## Architecture Overview
 
-The app has a clear data flow: **MIDI file** gets parsed into note arrays, which feed two parallel systems — **audio scheduling** (Tone.js) and **3D rendering** (Three.js) — synchronized by a single clock.
-
 ```
 BWV847_all_voices.mid
-        |
-   midi-loader.js       Parses MIDI into structured note arrays
-        |
-   +----+----+
-   |         |
-audio-engine.js    note-renderer.js
-   |                    |
-Tone.Transport      Three.js meshes
-(audio clock)       (BoxGeometry per note)
-   |                    |
-   +----+----+
-        |
-     main.js            Animation loop reads Transport.seconds
-        |                each frame, updates glow + camera
-     scene.js            Renderer, camera, bloom post-processing
-        |
-     ui.js               Play/pause, time display
+        │
+   midi-loader.js          Parse MIDI → structured note arrays
+        │
+   ┌────┴────┐
+   │         │
+audio-engine.js    polygon.js (+ polygon-config.js)
+   │                    │
+Tone.Transport      Three.js scene
+(audio clock)       (wireframe geometry + bloom)
+   │                    │
+   └────┬────┘
+        │
+     main.js               Animation loop reads Transport.seconds
+        │                   each frame, updates colors + rotations
+     scene.js               Renderer, camera, OrbitControls, bloom
+        │
+     ui.js                  Play/pause, time display, dev panel
 ```
+
+Data flows in one direction: MIDI file → parsed note arrays → two parallel consumers (audio scheduling and 3D rendering), synchronized by reading the audio transport clock every animation frame.
+
+---
 
 ## File Map
 
 ```
-web/
-  index.html              Canvas + UI overlay (30 lines)
-  src/
-    main.js               Entry point, wires everything, animation loop
-    midi-loader.js         MIDI parsing with @tonejs/midi
-    audio-engine.js        Tone.Sampler + Transport scheduling
-    scene.js               Three.js scene, camera, OrbitControls, bloom
-    note-renderer.js       Creates/updates 3D note meshes
-    ui.js                  Play button, time display
-    constants.js           All tunable parameters in one place
-    style.css              Dark theme, overlay positioning
-  public/
-    midi/
-      BWV847_all_voices.mid   3-track MIDI (soprano, alto, bass)
+web/src/
+  main.js               Entry point — loads MIDI, creates scene, runs animation loop
+  midi-loader.js         MIDI parsing with @tonejs/midi
+  audio-engine.js        Tone.Sampler (Salamander Grand Piano) + Transport scheduling
+  scene.js               Three.js scene, PerspectiveCamera, OrbitControls, UnrealBloomPass
+  ui.js                  Play/pause button, time display, dev panel with interval lights
+  constants.js           Lanes visualization constants (legacy, used by lanes.js)
+  style.css              Dark theme, overlay positioning, dev panel styles
+  viz/
+    polygon.js           ★ Main visualization — Kepler solids, torus rings, orbital arcs
+    polygon-config.js    All tunable parameters for the polygon visualization
+    lanes.js             Alternative linear lanes visualization
+    lanes-config.js      Lanes configuration
 ```
 
 ---
@@ -50,324 +51,289 @@ web/
 
 A browser has two independent clocks:
 
-- **Audio clock** (`AudioContext.currentTime`) — sample-accurate, runs on hardware, never drifts
-- **Display clock** (`requestAnimationFrame`) — fires at ~60Hz, subject to GC jitter
+- **Audio clock** (`AudioContext.currentTime`) — sample-accurate, hardware-driven, never drifts
+- **Display clock** (`requestAnimationFrame`) — fires at ~60Hz, subject to GC pauses and tab throttling
 
-If you use `setTimeout` or `Date.now()` for visual timing, it will drift from the audio within seconds. The solution is the **"read the audio clock" pattern**:
+Using `setTimeout` or `Date.now()` for visual timing drifts from the audio within seconds. The solution is the **"read the audio clock" pattern**:
 
 ```
-Audio:   Schedule all notes on Tone.Transport (hardware-accurate)
-Visual:  Every frame, READ Tone.Transport.seconds and update the scene
+Audio:   Pre-schedule all notes on Tone.Transport (hardware-accurate)
+Visual:  Every frame, READ Tone.Transport.seconds and update the 3D scene
 ```
 
-The animation loop never keeps its own timer. It asks the audio engine "what time is it?" every frame. Maximum drift: 1 frame (~16ms) — imperceptible.
+The animation loop never keeps its own timer. It asks the audio engine "what time is it?" every frame. Maximum drift: 1 frame (~16ms at 60Hz) — imperceptible.
 
 ---
 
 ## Module Walkthrough
 
-### 1. `constants.js` — The Tuning Panel
+### 1. `midi-loader.js` — MIDI Parsing
 
-Every visual parameter lives here so you can tweak without hunting through code:
+`@tonejs/midi` converts MIDI ticks to seconds automatically. We never do BPM math.
 
+Each note becomes:
 ```js
-// Voice colors: [soprano, alto, bass]
-export const VOICE_COLORS = [
-  { base: 0xd4a030, emissive: 0xffd060 }, // Soprano: warm gold
-  { base: 0x20a0a0, emissive: 0x50ffe0 }, // Alto: teal/cyan
-  { base: 0x7030a0, emissive: 0xb060ff }, // Bass: deep purple
-];
-
-// Layout — how MIDI data maps to 3D space
-export const LANE_SPACING = 4.0;   // X distance between voice lanes
-export const PITCH_SCALE = 0.25;   // Y units per semitone
-export const TIME_SCALE = 4.0;     // Z units per second of music
-export const NOTE_HEIGHT = 0.2;    // Y thickness of a note bar
-export const NOTE_WIDTH = 1.5;     // X width of a note bar
-
-// Camera
-export const CAMERA_Y_OFFSET = 12;  // Height above the notes
-export const CAMERA_Z_BEHIND = 8;   // How far behind the playhead
-export const CAMERA_LOOK_AHEAD = 20; // How far ahead the camera looks
-export const CAMERA_X_OFFSET = 5;   // Side offset for angled view
-
-// Bloom post-processing
-export const BLOOM_STRENGTH = 0.5;
-export const BLOOM_RADIUS = 0.25;
-export const BLOOM_THRESHOLD = 0.85; // Only pixels brighter than this glow
-```
-
-The **coordinate system** is:
-```
-        Y (pitch)
-        ^
-        |   Soprano lane (X = -4)
-        |   Alto lane    (X =  0)
-        |   Bass lane    (X = +4)
-        +---------> X (voice lanes)
-       /
-      Z (time: notes laid out in depth, camera scrolls forward)
-```
-
-### 2. `midi-loader.js` — MIDI Parsing
-
-`@tonejs/midi` does the heavy lifting. MIDI files store timing as **ticks** (pulses relative to tempo), but the library converts to **seconds** automatically. We never do BPM math ourselves.
-
-```js
-import { Midi } from '@tonejs/midi';
-
-export async function loadMidi(url) {
-  const midi = await Midi.fromUrl(url);
-
-  // Filter to tracks that have notes (skip empty conductor track)
-  const noteTracks = midi.tracks.filter(track => track.notes.length > 0);
-
-  // Build voice objects with structured note arrays
-  const voices = noteTracks.map((track, index) => ({
-    index,
-    notes: track.notes.map(note => ({
-      time: note.time,           // seconds (already converted from ticks)
-      duration: note.duration,   // seconds
-      midi: note.midi,           // MIDI note number (60 = middle C)
-      name: note.name,           // e.g. "C4", "Eb5"
-      velocity: note.velocity,   // 0-1
-      endTime: note.time + note.duration,
-    })),
-  }));
-```
-
-**Important detail:** Our Python script used `combined.insert(0, p)` which prepends parts, potentially reversing the track order. We fix this by sorting voices by average pitch:
-
-```js
-  // Detect voice order by average pitch (soprano = highest, bass = lowest)
-  voices.sort((a, b) => {
-    const avgA = a.notes.reduce((sum, n) => sum + n.midi, 0) / a.notes.length;
-    const avgB = b.notes.reduce((sum, n) => sum + n.midi, 0) / b.notes.length;
-    return avgB - avgA; // descending: highest pitch first (soprano)
-  });
-```
-
-We also compute `pitchCenter` (average of min and max MIDI notes) to center the Y axis around zero in the 3D scene.
-
-### 3. `audio-engine.js` — Sound
-
-Uses the **Salamander Grand Piano** — free, high-quality multisampled piano hosted on a CDN. The sampler loads ~30 MP3 files (~3MB total), one per minor third across the keyboard, and pitch-shifts between them:
-
-```js
-export function createSampler() {
-  return new Promise((resolve) => {
-    sampler = new Tone.Sampler({
-      urls: SALAMANDER_URLS,  // { A0: 'A0.mp3', C1: 'C1.mp3', ... }
-      baseUrl: 'https://tonejs.github.io/audio/salamander/',
-      release: 1,
-      onload: () => resolve(sampler),
-    }).toDestination();
-  });
+{
+  time: number,       // onset in seconds
+  duration: number,   // length in seconds
+  midi: number,       // MIDI note number (60 = C4)
+  name: string,       // "C4", "Eb5", etc.
+  velocity: number,   // 0–1
+  endTime: number,    // time + duration (precomputed)
 }
 ```
 
-All notes are **pre-scheduled** on the Transport before playback starts. This is the "schedule-all-upfront" pattern — zero per-frame audio work:
+Voices are sorted by **average pitch** (descending) so voice 0 is always soprano, voice 1 alto, voice 2 bass — regardless of MIDI track order. The loader also computes `minMidi`, `maxMidi`, `pitchCenter`, and `totalDuration` for layout purposes.
+
+### 2. `audio-engine.js` — Sound
+
+Uses the **Salamander Grand Piano** — 30 multisampled MP3s loaded from the Tone.js CDN (~3MB). The sampler pitch-shifts between samples.
+
+All notes are **pre-scheduled** on `Tone.Transport` before playback starts:
 
 ```js
-export function scheduleNotes(voices) {
-  const transport = Tone.getTransport();
-  transport.cancel(); // clear any previous scheduling
-
-  for (const voice of voices) {
-    for (const note of voice.notes) {
-      transport.schedule((time) => {
-        // `time` is the audio-clock time, not wall-clock — sample-accurate
-        sampler.triggerAttackRelease(note.name, note.duration, time, note.velocity);
-      }, note.time);
-    }
-  }
-}
+transport.schedule((time) => {
+  sampler.triggerAttackRelease(note.name, note.duration, time, note.velocity);
+}, note.time);
 ```
 
-**Browser autoplay policy:** Browsers block audio until a user gesture. `await Tone.start()` must be called inside a click handler — that's why `startPlayback()` is async and wired to the play button:
+This is the "schedule-all-upfront" pattern — zero per-frame audio work. The `time` parameter in the callback is the **audio-clock time**, not wall-clock, so playback is sample-accurate.
 
+**Browser autoplay policy:** `Tone.start()` must be called inside a click handler. The play button triggers this.
+
+### 3. `scene.js` — Three.js Setup
+
+Standard Three.js scene with:
+
+- **OrbitControls** — drag to rotate, scroll to zoom, pan with right-click
+- **UnrealBloomPass** — glow post-processing pipeline:
+  1. `RenderPass` renders the scene to a texture
+  2. `UnrealBloomPass` extracts bright pixels above a threshold, blurs them
+  3. `OutputPass` composites the blurred glow back on top
+
+The bloom threshold (0.12) is set very low because we use `MeshBasicMaterial` with wireframe mode — the material colors directly control pixel brightness. Anything above near-black glows.
+
+### 4. `main.js` — Orchestrator & Animation Loop
+
+Initialization sequence:
+1. Set up UI (play button, viz selector, dev panel)
+2. Parse MIDI file
+3. Create Three.js scene with bloom
+4. Set camera from current visualization's defaults
+5. Create visualization state (all geometry)
+6. Load piano samples (~3MB from CDN)
+7. Pre-schedule all audio events
+8. Start animation loop
+
+The animation loop:
 ```js
-export async function startPlayback() {
-  await Tone.start();             // Resume AudioContext (requires user gesture)
-  Tone.getTransport().start();    // Start the transport clock
-}
-```
-
-The transport exposes the single source of truth:
-
-```js
-export function getTransportSeconds() {
-  return Tone.getTransport().seconds;  // Current time in the piece
-}
-```
-
-### 4. `scene.js` — Three.js Setup
-
-Standard Three.js scene with two additions: **OrbitControls** (interactive camera) and **UnrealBloomPass** (glow effect).
-
-```js
-// OrbitControls let the user drag to rotate, scroll to zoom
-const controls = new OrbitControls(camera, canvas);
-controls.enableDamping = true;
-controls.dampingFactor = 0.05;
-```
-
-**Bloom post-processing** is what makes active notes glow. The pipeline:
-
-1. Render the scene normally to a texture (`RenderPass`)
-2. Extract bright pixels above a threshold, blur them (`UnrealBloomPass`)
-3. Composite the blurred brightness back on top (`OutputPass`)
-
-```js
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-
-const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
-  BLOOM_STRENGTH,     // 0.5 — how intense the glow is
-  BLOOM_RADIUS,       // 0.25 — how far the glow spreads
-  BLOOM_THRESHOLD     // 0.85 — minimum brightness to trigger glow
-);
-composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
-```
-
-In the animation loop we call `composer.render()` instead of `renderer.render()`.
-
-### 5. `note-renderer.js` — MIDI to 3D Geometry
-
-Each note becomes a `BoxGeometry` (a 3D bar). With ~752 total notes, individual meshes are fine — no instancing needed.
-
-**Positioning** maps MIDI data to 3D coordinates:
-
-```js
-// X = voice lane (soprano left, alto center, bass right)
-const laneX = (vi - 1) * LANE_SPACING;
-
-// For each note:
-mesh.position.x = laneX;
-mesh.position.y = (note.midi - pitchCenter) * PITCH_SCALE;  // pitch → height
-mesh.position.z = note.time * TIME_SCALE + depth / 2;       // time → depth
-```
-
-**The glow mechanism:** Each note uses `MeshStandardMaterial` with an `emissive` property. When a note is inactive, emissive is black (0x000000). When active, it's set to the voice's bright emissive color — this pushes the pixel brightness above the bloom threshold:
-
-```js
-export function updateNotes(voiceMeshes, currentTime) {
-  for (const meshes of voiceMeshes) {
-    for (const mesh of meshes) {
-      const { noteTime, noteEndTime, emissiveColor } = mesh.userData;
-      const isActive = currentTime >= noteTime && currentTime <= noteEndTime;
-
-      if (isActive) {
-        mesh.material.emissive.setHex(emissiveColor);  // bright color
-        mesh.material.emissiveIntensity = 0.8;
-      } else {
-        mesh.material.emissive.setHex(0x000000);        // black = no glow
-        mesh.material.emissiveIntensity = 0;
-      }
-    }
-  }
-}
-```
-
-We store note timing data in `mesh.userData` so the animation loop can check each mesh without maintaining a separate lookup structure.
-
-### 6. `main.js` — The Animation Loop
-
-This is the orchestrator. The initialization sequence:
-
-```js
-async function init() {
-  const ui = setupUI({ onPlay, onPause, isPlaying });  // 1. UI
-  const midiData = await loadMidi('/midi/BWV847_all_voices.mid');  // 2. Parse MIDI
-  const { scene, camera, composer, controls } = createScene(canvas);  // 3. Scene
-  const voiceMeshes = createNoteMeshes(midiData.voices, ...);  // 4. Notes
-  await createSampler();  // 5. Load piano samples (~3MB)
-  scheduleNotes(midiData.voices);  // 6. Pre-schedule all audio
-  ui.hideLoading();
-  ui.enablePlay();
-  animate();  // 7. Start render loop
-}
-```
-
-The animation loop is where the "two clocks" pattern comes together:
-
-```js
-let prevTargetZ = 0;
-
 function animate() {
   requestAnimationFrame(animate);
-
-  // READ the audio clock — single source of truth
-  const currentTime = getTransportSeconds();
-
-  // Update which notes are glowing
-  updateNotes(voiceMeshes, currentTime);
-
-  // Move the playhead plane
-  const zPos = currentTime * TIME_SCALE;
-  playhead.position.z = zPos;
-
-  // Scroll both OrbitControls target AND camera by the same delta.
-  // This preserves the user's rotation/zoom while the scene scrolls.
-  const deltaZ = zPos - prevTargetZ;
-  controls.target.z += deltaZ;
-  camera.position.z += deltaZ;
-  prevTargetZ = zPos;
-
-  controls.update();  // Apply damping
-  ui.updateTime(currentTime);
-  composer.render();  // Render with bloom
+  const currentTime = getTransportSeconds();     // READ the audio clock
+  currentViz.update(vizState, currentTime, ...); // Update all geometry colors
+  controls.update();                              // Apply damping
+  composer.render();                              // Render with bloom
 }
 ```
 
-**Why delta-based camera movement?** If we set `camera.position` to an absolute value every frame, OrbitControls rotations/pans would be overwritten. Instead, we compute the Z delta since last frame and *add* it to both the camera and the orbit target. The user's adjustments persist while the whole reference frame scrolls forward.
+Supports hot-switching between visualizations (polygon / lanes) via the dropdown.
 
-### 7. `ui.js` — Controls
+### 5. `ui.js` — Controls & Dev Panel
 
-Minimal: a play/pause toggle and a time display. The play button calls `await onPlay()` which triggers `Tone.start()` — this is the required user gesture for the browser autoplay policy.
+The UI creates:
+- Play/pause toggle (triggers `Tone.start()`)
+- Time display (mm:ss)
+- Viz selector dropdown
+- **"For Music Theory Nerds" panel** — a slide-out overlay with:
+  - 12 rows of harmony lights (one per interval class, green = active)
+  - 12 rows of melody lights (3 voice-colored dots per row)
+  - A structural guide explaining what each visual element represents
 
-```js
-playBtn.addEventListener('click', async () => {
-  if (isPlaying()) {
-    onPause();
-    playBtn.innerHTML = '&#9654; Play';
-  } else {
-    await onPlay();  // Tone.start() + Transport.start()
-    playBtn.innerHTML = '&#10074;&#10074; Pause';
-  }
-});
-```
+Lights are toggled via `classList.toggle('on', ...)` — CSS handles the glow with `box-shadow`.
 
 ---
 
-## How to Modify Things
+## The Polygon Visualization — Deep Dive
 
-### Change voice colors
-Edit `VOICE_COLORS` in `constants.js`. `base` is the unlit color, `emissive` is the glow color.
+This is the primary visualization (`polygon.js` + `polygon-config.js`). Everything is built in `create()`, animated in `update()`, and cleaned up in `dispose()`.
 
-### Change the camera angle
-Adjust `CAMERA_Y_OFFSET`, `CAMERA_X_OFFSET`, `CAMERA_Z_BEHIND`, `CAMERA_LOOK_AHEAD` in `constants.js`. Or just drag/zoom in the browser — OrbitControls are active.
+### Spatial Layout (radii from center)
 
-### Change how fast notes scroll
-`TIME_SCALE` controls Z units per second. Higher = notes more spread out, scrolls faster.
+```
+Zone                         Radii        Purpose
+─────────────────────────────────────────────────────
+Kepler solids (center)       0.7 – 9.0    Harmonic intervals
+  Inner orbital sphere       0.7          Interval 10 (m7)
+  Octahedron                 1.6          Interval 0 (unison)
+  Icosahedron                3.0          Interval 1 (m2)
+  Dodecahedron               4.4          Interval 2 (M2)
+  Tetrahedron                6.0          Interval 3 (m3)
+  Cube                       7.6          Interval 4 (M3)
+  Edge echoes                1.72 – 8.2   Intervals 5–9 (P4 through M6)
+  Outer orbital sphere       9.0          Interval 11 (M7)
 
-### Change note size
-`NOTE_WIDTH` (X), `NOTE_HEIGHT` (Y), and note duration * `TIME_SCALE` (Z depth).
+Gap (deco rings fill)        9 – 14
 
-### Make the glow stronger/weaker
-- `BLOOM_STRENGTH` — overall glow intensity
-- `BLOOM_THRESHOLD` — lower = more things glow, higher = only the brightest
-- `emissiveIntensity` in `note-renderer.js:75` — how bright active notes get
+Voice torus rings            14 – 20      Pitch classes
+  Bass                       14           12 arc segments
+  Alto                       17           12 arc segments
+  Soprano                    20           12 arc segments
 
-### Use a different MIDI file
-1. Drop a new `.mid` file in `web/public/midi/`
-2. Change the path in `main.js:20`: `await loadMidi('/midi/YOUR_FILE.mid')`
-3. The voice detection sorts by pitch automatically, but you may need to adjust `VOICE_COLORS` and voice count logic in `note-renderer.js`
+Gap (deco rings fill)        20 – 32
 
-### Add a different instrument sound
-Replace the Salamander URLs in `audio-engine.js` with a different sample set. Tone.js Sampler works with any set of pitched audio files.
+Outer orbital arcs           32 – 38      Melodic intervals
+  Soprano                    32           12 arc segments, tilted + orbiting
+  Alto                       35           12 arc segments, tilted + orbiting
+  Bass                       38           12 arc segments, tilted + orbiting
+
+Radial spokes               2 – 40       12 lines connecting center to edge
+```
+
+Camera is at z = -65, looking at origin.
+
+### 5.1 Kepler Solids — Harmonic Intervals
+
+Inspired by Kepler's *Mysterium Cosmographicum* (1596), where he modeled planetary orbits as nested Platonic solids separated by inscribed spheres.
+
+**Construction** (`create()`, lines 105–142):
+
+Each entry in `KEPLER_SOLIDS` config specifies type, radius, detail level, dim color, and whether to use `EdgesGeometry`. The builder loop handles all 5 Platonic solid types plus spheres:
+
+```js
+for (const layer of C.KEPLER_SOLIDS) {
+  // Geometry factory (octahedron, icosahedron, dodecahedron, tetrahedron, cube, sphere)
+  // For cube: convert circumradius to side length: s = r * 2 / √3
+  // For edges=true: wrap in EdgesGeometry → LineSegments (thin crisp lines)
+  // For edges=false: MeshBasicMaterial wireframe (shows triangulation)
+}
+```
+
+All solids are children of `centerGroup`, which rotates as a unit.
+
+**12 interval targets:**
+- Intervals 0–4: The 5 whole wireframe solids
+- Intervals 5–9: Edge-outline echoes of each solid (slightly larger radius, `EdgesGeometry` shows only true geometric edges vs. wireframe triangulation — visually thinner and distinct)
+- Intervals 10–11: Wireframe spheres (inner core and outer boundary — the "orbital spheres" from Kepler's model)
+
+**Update** (`update()`, lines 294–318):
+
+For each pair of simultaneously sounding notes, compute `|midi_a - midi_b| mod 12`. The resulting set of intervals maps to Kepler elements by index. Active elements get their bright color; inactive elements fade from bright → dim over `GLOW_FADE_DURATION` (0.25s) using linear interpolation.
+
+### 5.2 Voice Torus Rings — Pitch Classes
+
+**Construction** (`create()`, lines 47–71):
+
+Each voice gets 12 torus arc segments arranged in a circle. Each arc is a `TorusGeometry` with a specific angular extent:
+
+```
+arcLength = (2π / 12) - SEGMENT_GAP * 2
+```
+
+Arc `d` is rotated by `π/2 - (d/12) * 2π - arcLength/2` so segment 0 starts at the top. All use `MeshBasicMaterial` in wireframe mode with the voice's dim color.
+
+**Update** (`update()`, lines 254–292):
+
+For each voice, collect active notes (where `currentTime` is between `note.time` and `note.endTime`). Map each active note's MIDI number to a pitch class via `midiToDegreeIndex()` (mod 12). Active segments get the bright color; inactive segments fade.
+
+**Motif detection** overrides the bright color to **white** (see section 5.5).
+
+### 5.3 Outer Orbital Arcs — Melodic Intervals
+
+**Construction** (`create()`, lines 176–212):
+
+Same arc geometry as voice rings but at much larger radii (32, 35, 38). Each voice's 12 arcs are grouped into a `THREE.Group` so the entire ring can be tilted and rotated as a unit.
+
+Initial tilts are set from `OUTER_ARC_TILTS` config — each voice ring sits on a slightly different plane (like Saturn's rings viewed from different angles).
+
+**Animation** (`update()`, lines 240–247):
+
+Each ring group gets three simultaneous rotations:
+- `rotation.z = time * speed` — in-plane spin
+- `rotation.x = baseTilt + sin(time * speed * 0.7) * 0.3` — oscillating X precession
+- `rotation.y = baseTilt + cos(time * speed * 0.5) * 0.3` — oscillating Y precession
+
+The sin/cos frequencies are derived from each ring's orbit speed, so the three rings trace independent orbital paths that never quite repeat together.
+
+**Data** (`create()`, lines 144–152):
+
+Melodic intervals are pre-computed at load time. For each voice, notes are sorted chronologically, and each note stores the interval to its predecessor in a `WeakMap`:
+
+```js
+interval = |sorted[i].midi - sorted[i-1].midi| mod 12
+```
+
+At runtime, active notes look up their melodic interval and light the corresponding arc segment.
+
+### 5.4 Decorative Elements
+
+**Deco rings** (lines 73–82): 7 thin wireframe tori at various radii and tilts, slowly counter-rotating in alternating directions. Purely visual — fill the gaps between zones.
+
+**Radial spokes** (lines 84–103): 12 `LineBasicMaterial` lines from radius 2 to 40, evenly spaced at 30° intervals. Provide radial structure.
+
+### 5.5 Fugue Subject Detection
+
+**The subject:** BWV 847's fugue subject is the first 5 notes of the piece (C-B-C-G-Ab in the alto voice). The interval pattern is `[-1, 1, -5, 1]` (semitones between consecutive notes).
+
+**The answer:** In fugal tradition, the second voice enters with a "tonal answer" — the subject transposed to the dominant with interval adjustments. Here: G-F#-G-C-Eb, intervals `[-1, 1, -7, 3]`.
+
+**Pre-computation** (`create()`, lines 154–174):
+
+For each voice, a sliding window of 5 consecutive notes (sorted by time) computes the 4 intervals between them. If the intervals match either the subject or answer pattern, the occurrence's time range `{start, end}` is recorded.
+
+This runs once at load time. The result is `motifOccurrences[voiceIndex] = [{start, end}, ...]`.
+
+**Runtime** (`update()`, lines 262–266):
+
+Before coloring active segments, the update checks if `currentTime` falls within any motif occurrence for the current voice. If so, `activeC` is set to white (`0xffffff`) instead of the voice's neon bright color. Only the segments that are actually active (sounding a note) turn white — the rest of the ring stays dim.
+
+This means the viewer sees the voice's ring flash white during subject/answer entries while the moving pitch-class pattern remains visible.
+
+### 5.6 Color System
+
+All geometry uses `MeshBasicMaterial` (wireframe) or `LineBasicMaterial`. No lighting is used — colors are direct pixel values, and the bloom post-processor makes anything above near-black glow.
+
+**Palette:**
+- Voice rings: hot pink (`#ff1080`), electric gold (`#ffdd22`), ice blue (`#22ddff`)
+- Kepler solids: swampy greens (`#0a3a14` dim → `#22ff44` bright)
+- Edge echoes: darker greens (`#061a08` dim → `#18cc33` bright)
+- Outer arcs: muted rose/amber/slate (deliberately subdued to not distract)
+- Motif override: pure white (`#ffffff`)
+
+**Fade:** When an element deactivates, it fades from bright → dim over 0.25 seconds using `THREE.Color.lerp()`.
+
+### 5.7 Rotation & Animation
+
+- **Kepler center group**: rotates on X at `0.3 rad/s` and Y at `0.21 rad/s`
+- **Deco rings**: slow counter-rotation on Z at `0.03 rad/s`, alternating direction
+- **Outer arc groups**: Z spin + sinusoidal X/Y precession (see 5.3)
+
+All rotations use `performance.now() * 0.001` (wall-clock seconds), NOT the audio transport time. This means geometry keeps rotating even when playback is paused.
+
+### 5.8 Disposal
+
+`dispose()` removes all scene objects and frees GPU memory:
+- Voice segments: removed from scene, geometry + material disposed
+- Deco rings and spokes: same
+- Center group: `scene.remove()` + `traverse()` to dispose all children
+- Outer arc groups: same traverse pattern
+- Bloom settings and scene background are restored to pre-visualization values
+
+---
+
+## The `polygon-config.js` Parameter Reference
+
+Every tunable value lives here. Key sections:
+
+| Section | Parameters | Purpose |
+|---------|-----------|---------|
+| `RING_RADII` | `[20, 17, 14]` | Voice torus radii [soprano, alto, bass] |
+| `VOICE_NEON` | dim/bright per voice | Voice ring colors |
+| `DECO_RINGS` | radius, color, tube, segs, tilt | Decorative ring definitions |
+| `KEPLER_SOLIDS` | type, radius, detail, color, edges | All 12 center elements |
+| `OUTER_ARC_*` | radii, tilts, orbit speeds, tube, colors | Orbital melodic arcs |
+| `MOTIF_PATTERNS` | interval arrays | Fugue subject + answer patterns |
+| `BLOOM_*` | strength, threshold, radius | Post-processing glow |
+| `CAMERA_POSITION` | `{x, y, z}` | Initial camera placement |
 
 ---
 
@@ -375,9 +341,9 @@ Replace the Salamander URLs in `audio-engine.js` with a different sample set. To
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `three` | ^0.172 | 3D rendering (WebGL) |
-| `@tonejs/midi` | ^2.0 | MIDI file parsing (ticks to seconds) |
-| `tone` | ^14.7 | Web Audio framework (Sampler, Transport) |
-| `vite` | ^7.3 | Dev server + bundler |
+| `three` | ^0.183 | 3D rendering, geometry, bloom post-processing |
+| `@tonejs/midi` | ^2.0 | MIDI file parsing (ticks → seconds) |
+| `tone` | ^15.1 | Web Audio (Sampler, Transport scheduling) |
+| `vite` | ^7.3 | Dev server + production bundler |
 
-Run with: `cd web && npm run dev`
+Build: `cd web && npm run dev` (dev) or `npm run build` (production → `dist/`).

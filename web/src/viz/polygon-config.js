@@ -72,6 +72,14 @@ export const POLYGON_CONFIG = {
     { dim: 0x04061a, bright: 0x445588 },  // Muted slate (bass)
   ],
 
+  // Fugue subject detection — flash voice rings white during motif entries
+  MOTIF_PATTERNS: [
+    [-1, 1, -5, 1],   // Subject (original form: C-B-C-G-Ab)
+    [-1, 1, -7, 3],   // Answer (tonal answer at the dominant: G-F#-G-C-Eb)
+  ],
+  MOTIF_LENGTH: 5,
+  MOTIF_COLOR: 0xffffff,
+
   GLOW_FADE_DURATION: 0.25,
 
   // Scene — cranked bloom

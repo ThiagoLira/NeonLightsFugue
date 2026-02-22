@@ -151,6 +151,28 @@ export function create(scene, midiData, extras) {
     }
   }
 
+  // --- Pre-compute fugue subject/answer occurrences per voice ---
+  const motifOccurrences = []; // motifOccurrences[vi] = [{start, end}, ...]
+  for (let vi = 0; vi < numVoices; vi++) {
+    const sorted = [...midiData.voices[vi].notes].sort((a, b) => a.time - b.time);
+    const occurrences = [];
+    for (let n = 0; n <= sorted.length - C.MOTIF_LENGTH; n++) {
+      const w = sorted.slice(n, n + C.MOTIF_LENGTH);
+      const intervals = [];
+      for (let j = 1; j < C.MOTIF_LENGTH; j++) {
+        intervals.push(w[j].midi - w[j - 1].midi);
+      }
+      for (const pattern of C.MOTIF_PATTERNS) {
+        if (intervals.every((v, i) => v === pattern[i])) {
+          occurrences.push({ start: w[0].time, end: w[C.MOTIF_LENGTH - 1].endTime });
+          break;
+        }
+      }
+    }
+    motifOccurrences.push(occurrences);
+  }
+  const motifColor = new THREE.Color(C.MOTIF_COLOR);
+
   // --- Outer arc rings (melodic intervals, 3 voices × 12 arcs) ---
   // Each voice ring is grouped and tilted off-axis like Saturn rings
   const outerArcs = []; // outerArcs[voice][interval]
@@ -195,6 +217,7 @@ export function create(scene, midiData, extras) {
     outerArcs, outerArcGroups, melodicIntervalMap,
     melodicArcDimColors, melodicArcBrightColors,
     voiceDimColors, voiceBrightColors, midiData,
+    motifOccurrences, motifColor,
     origBackground, origFog, origBloom, bloomPass,
   };
 }
@@ -206,6 +229,7 @@ export function update(state, currentTime, _camera, _controls) {
     outerArcs, outerArcGroups, melodicIntervalMap,
     melodicArcDimColors, melodicArcBrightColors,
     voiceDimColors, voiceBrightColors, midiData,
+    motifOccurrences, motifColor,
   } = state;
   const time = performance.now() * 0.001;
 
@@ -235,6 +259,12 @@ export function update(state, currentTime, _camera, _controls) {
     const brightC = voiceBrightColors[vi];
     const activeDegrees = new Set();
 
+    // Check if fugue subject/answer is currently sounding in this voice
+    const inMotif = motifOccurrences[vi]?.some(
+      occ => currentTime >= occ.start && currentTime <= occ.end
+    );
+    const activeC = inMotif ? motifColor : brightC;
+
     for (const note of voice.notes) {
       if (currentTime >= note.time && currentTime <= note.endTime) {
         activeDegrees.add(midiToDegreeIndex(note.midi));
@@ -246,7 +276,7 @@ export function update(state, currentTime, _camera, _controls) {
       const mesh = segments[vi][d];
 
       if (activeDegrees.has(d)) {
-        mesh.material.color.copy(brightC);
+        mesh.material.color.copy(activeC);
         mesh.userData.activeUntil = currentTime;
       } else {
         const dt = currentTime - mesh.userData.activeUntil;
